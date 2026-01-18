@@ -6,66 +6,91 @@ from telegram import Update, InlineKeyboardButton, InlineKeyboardMarkup
 from telegram.ext import Application, CommandHandler, CallbackQueryHandler, MessageHandler, filters, ContextTypes
 from pymongo import MongoClient
 
-# --- إعداداتك الجديدة ---
+# --- إعداداتك الخاصة ---
 TOKEN = "8201465123:AAEp12YER7yKfZ6Tk6iBGmDD1azw8T9V_ec" 
+# رابط المونجو الخاص بك من صورك السابقة
 MONGO_URL = "mongodb+srv://abdalrzagDB:10010207966##@cluster0.fighoyv.mongodb.net/?retryWrites=true&w=majority"
-ADMIN_ID = 5524416062  # ضع الآيدي الخاص بك هنا
+ADMIN_ID = 5524416062  # استبدله بالآيدي الحقيقي الخاص بك (أرقام فقط)
 
-# --- نظام الحفاظ على البوت حياً (Flask) ---
-app = Flask('')
+# --- إعداد Flask (للبقاء حياً 24/7) ---
+server = Flask('')
 
-@app.route('/')
+@server.route('/')
 def home():
-    return "البوت يعمل بنجاح 24/7!"
+    return "✅ البوت يعمل بنجاح 24/7!"
 
-def run():
-    # Render يطلب الاستماع لمنفذ معين، عادة 10000 أو ما يحدده هو
+def run_flask():
     port = int(os.environ.get("PORT", 8080))
-    app.run(host='0.0.0.0', port=port)
+    server.run(host='0.0.0.0', port=port)
 
-# --- الاتصال بقاعدة البيانات ---
+# --- إعداد قاعدة البيانات ---
 client = MongoClient(MONGO_URL)
-db = client['NewMegaBot']
+db = client['FinalMegaBot']
 users_col = db['users']
 
+# إعداد السجلات (Logs)
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 
 # --- وظائف البوت ---
+
+# معالج الأخطاء لمنع توقف البوت
+async def error_handler(update: object, context: ContextTypes.DEFAULT_TYPE) -> None:
+    logging.error(f"⚠️ خطأ غير متوقع: {context.error}")
+
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
+    # تسجيل المستخدم في MongoDB
     if not users_col.find_one({"user_id": user.id}):
-        users_col.insert_one({"user_id": user.id, "name": user.first_name})
+        users_col.insert_one({"user_id": user.id, "name": user.first_name, "username": user.username})
     
     keyboard = [
-        [InlineKeyboardButton("🎬 تحميل", callback_data='dl'), InlineKeyboardButton("🤖 ذكاء اصطناعي", callback_data='ai')],
-        [InlineKeyboardButton("🔐 لوحة التحكم", callback_data='admin')]
+        [InlineKeyboardButton("🎬 أدوات التحميل", callback_data='dl'), 
+         InlineKeyboardButton("🤖 ذكاء اصطناعي", callback_data='ai')],
+        [InlineKeyboardButton("📊 إحصائياتي", callback_data='stats')],
+        [InlineKeyboardButton("💬 الدعم الفني", url="https://t.me/your_username")]
     ]
-    await update.message.reply_text(f"🚀 تم تشغيل البوت بنجاح يا {user.first_name}!", 
-                                  reply_markup=InlineKeyboardMarkup(keyboard))
-
-async def admin_panel(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    query = update.callback_query
-    if query.from_user.id != ADMIN_ID:
-        await query.answer("عذراً، هذا القسم للمطور فقط.", show_alert=True)
-        return
     
-    total = users_col.count_documents({})
-    await query.edit_message_text(f"📊 لوحة التحكم\n\nعدد المستخدمين: {total}", 
-                                  reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 إذاعة", callback_data='bc')]]))
+    if user.id == ADMIN_ID:
+        keyboard.append([InlineKeyboardButton("🔐 لوحة التحكم (مطور)", callback_data='admin')])
+
+    await update.message.reply_text(
+        f"🔥 أهلاً بك يا {user.first_name} في البوت الشامل!\nأرسل أي رابط لتحميله أو اختر من القائمة:",
+        reply_markup=InlineKeyboardMarkup(keyboard)
+    )
+
+async def handle_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    data = query.data
+    await query.answer()
+
+    if data == 'admin':
+        total = users_col.count_documents({})
+        await query.edit_message_text(f"🛠 لوحة تحكم المطور\n\n👥 عدد المستخدمين: {total}\n📢 اضغط لإرسال رسالة جماعية.",
+                                    reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("📢 إذاعة (Broadcast)", callback_data='bc')]]))
+    elif data == 'stats':
+        await query.edit_message_text("📊 إحصائياتك جاهزة.. (قريباً سيتم تفعيل النقاط)")
+
+# معالج الرسائل النصية
+async def echo(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("✨ استلمت رسالتك! جاري تطوير أدوات التحميل والذكاء الاصطناعي حالياً.")
 
 # --- تشغيل البوت ---
 def main():
-    # تشغيل Flask في خيط منفصل
-    t = Thread(target=run)
-    t.start()
+    # 1. تشغيل سيرفر الويب في الخلفية
+    Thread(target=run_flask).start()
     
-    # تشغيل تطبيق التلجرام
+    # 2. بناء تطبيق التلجرام
     application = Application.builder().token(TOKEN).build()
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CallbackQueryHandler(admin_panel, pattern='admin'))
     
-    print("✅ السيرفر والبوت قيد التشغيل...")
-    application.run_polling(drop_pending_updates=True) # حذف الرسائل القديمة لتجنب التضارب
+    # 3. إضافة معالجات الأوامر
+    application.add_error_handler(error_handler)
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CallbackQueryHandler(handle_callback))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, echo))
+    
+    # 4. تشغيل البوت وحذف التحديثات القديمة لتجنب الـ Conflict
+    print("🚀 البوت انطلق!")
+    application.run_polling(drop_pending_updates=True)
 
 if __name__ == '__main__':
     main()
